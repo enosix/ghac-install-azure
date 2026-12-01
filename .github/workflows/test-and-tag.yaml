@@ -1,68 +1,84 @@
 name: Test and Tag
 on:
+  pull_request: {}
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
-      tag:
-        description: 'Tag Name'
+      bump:
+        description: 'The type of semantic version increment to make'
         required: true
-        default: 'dev'
+        default: 'patch'
         type: choice
         options:
-          - 'dev'
-          - 'stable'
+          - major
+          - minor
+          - patch
+          - none
+      dry_run:
+        description: 'If true, only calculate the new version and exit successfully.'
+        required: false
+        default: false
+
+permissions: {}
 
 env:
-  AZURE_AD_APP_ID: 451f36c7-ae84-4cdc-a13d-68c75f88fc8c
-  AZURE_WEBAPP_NAME: connect-admin-enosix
-  RESOURCE_GROUP: mgmt-dashboard
+  bump: ${{ github.event_name == 'pull_request' && 'none' || github.event_name == 'workflow_dispatch' && github.event.inputs.bump || 'patch' }}
+  prerelease_version: ${{ github.event_name == 'pull_request' && format('pr{0}', github.event.number) || '' }}
+  dry_run: ${{ github.event_name == 'pull_request' && 'true' || github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run || 'false' }}
 
-permissions:
-  contents: write
-  packages: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test-and-tag:
+  test:
+    name: test (${{ matrix.container || 'ubuntu-latest' }})
     runs-on: ubuntu-latest
-    container: mcr.microsoft.com/dotnet/sdk:8.0
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # Empty runs on the hosted runner, where the CLI is preinstalled.
+        container:
+          - ''
+          - mcr.microsoft.com/dotnet/sdk:10.0
+          - debian:12-slim
+    container: ${{ matrix.container }}
     steps:
-      - name: Get Secrets
-        uses: bitwarden/sm-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          access_token: ${{ secrets.BW_ACCESS_TOKEN }}
-          secrets: |
-            d494f42b-8a60-431a-aef9-b18501149f57 > AZURE_AD_CLIENT_ID
-            80ba47f3-5ce7-493a-8c79-b1850114b58b > AZURE_AD_CLIENT_SECRET
-            370453a3-d0da-46f4-a456-b1850114f67e > AZURE_AD_TENANT_ID
-      - uses: actions/checkout@v4
+          persist-credentials: false
+
       - name: Test Action
         uses: ./
+
+      - name: Verify Azure CLI
+        shell: bash
+        run: |
+          az version
+          jq --version
+
+  tag:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          allow-no-subscriptions: true
-          creds: |
-            {
-              "clientId": "${{ env.AZURE_AD_CLIENT_ID }}",
-              "clientSecret": "${{ env.AZURE_AD_CLIENT_SECRET }}",
-              "tenantId": "${{ env.AZURE_AD_TENANT_ID }}",
-              "resourceManagerEndpointUrl": "https://management.azure.com/"
-            }
-      - name: Create tag
-        uses: actions/github-script@v7
+          persist-credentials: false
+
+      - name: Generate Semantic Version
+        uses: enosix/github-action-generate-semver@0db52174578015a9471b9342427b97dc4e031cf2 # v5.0.0
         with:
-          script: |
-            try {
-              await github.rest.git.updateRef({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                ref: 'tags/${{ github.event.inputs.tag }}',
-                sha: context.sha,
-              })
-            } catch (err) {
-              console.log(err)
-            
-              await github.rest.git.createRef({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                ref: 'refs/tags/${{ github.event.inputs.tag }}',
-                sha: context.sha,
-              })
-            }
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          bump: ${{ env.bump }}
+          prerelease_version: ${{ env.prerelease_version }}
+          dry_run: ${{ env.dry_run }}
+          create_release: ${{ github.event_name == 'push' }}
+          detect_bump: ${{ github.event_name == 'push' }}
