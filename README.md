@@ -2,7 +2,7 @@
 
 Installs the Azure CLI and `jq`, then optionally logs in to Azure.
 
-The install is skipped when `az` and `jq` are already on the runner, as on GitHub-hosted Ubuntu runners. Otherwise the action installs them from the Microsoft apt repository, which needs a Debian or Ubuntu runner or container. It uses `sudo` when it does not run as root.
+The install is skipped when `az` and `jq` are already on the runner, as on GitHub-hosted Ubuntu runners. Otherwise the action installs them from the Microsoft apt repository, which needs a Debian or Ubuntu release that Microsoft publishes packages for (Debian 13 is not yet supported). It uses `sudo` when it does not run as root.
 
 ## Inputs
 
